@@ -92,38 +92,130 @@ There are three possible options for someone to use this GUI:
 
 # Command-line fitting
 
-It is possible to fit an FTIR spectrum by specifying the requested parameters in a JSON job file, and executing: 
+You can fit one or more FTIR spectra from the command line by putting the fit settings in a JSON job file and running:
 
-`python ./Code_Gui/Gui_Wrapper/GUI_Fit_Molecules.py FTIR_Fitpars.json`. 
+`python ./Code_Gui/Gui_Wrapper/GUI_Fit_Molecules.py FTIR_Fitpars.json`
 
-`./Code_Gui/Gui_Wrapper/GUI_Fit_Molecules.py` can be replaced by whatever the path of `GUI_Fit_Molecules.py` is, and `FTIR_Fitpars.json` can be replaced by whatever the path and name of the JSON input file is. This method allows e.g. to fix certain fit parameters manually, to check aspects of the fit results. An example input `FTIR_Fitpars.json` is included in the folder `Code_Gui/Gui_Wrapper/`. 
+Replace `./Code_Gui/Gui_Wrapper/GUI_Fit_Molecules.py` with the path to `GUI_Fit_Molecules.py`, and `FTIR_Fitpars.json` with the path and name of your job file. Running from the command line lets you, for example, fix individual fit parameters to test parts of the fit. An example `FTIR_Fitpars.json` is in `Code_Gui/Gui_Wrapper/`. The plot style file `matplotlibrc_Niek.txt` must be in the same folder as the script.
 
-The input file contains the following required parameters:
-- **filename:** filename (including path) of the input spectrum
-- **pathlength:** pathlength of FTIR gas cell in cm.
-- **temperature:** of measured sample in K.
-- **pressure:** in gas cell in bar.
-- **k0:** spectral offset in wavenumber (cm<sup>-1</sup>).
-- **k1:** spectral linear stretch (should be very close to 1 in practice).
-- **slitsize:** size of Gaussian instrument function in wavenumber (cm<sup>-1</sup>).
-- **wmin:** lower limit to be fitted in wavenumber (cm<sup>-1</sup>).
-- **wmax:** upper limit to be fitted in wavenumber (cm<sup>-1</sup>).
-- **molecules:** to be included as string, e.g.: `"CO2,CH4,C2H2,C2H4,C2H6"`.
-- **molfinit:** initial mole fraction of molecules included in the fit, e.g. `"0.1,0.1,0.1,0.1,0.1"`.
-- **calcres:** resolution on which to calculate the fit function in wavenumber (cm<sup>-1</sup>).
-  
-The input file contains the following optional parameters:
-- **fixpars:**: list with names of input parameters to be fixed during the fit, e.g. `"pathlength, temperature, slitsize, k1, pressure, calcres, c_CO2"`.
-- **plotpars:** requested plots. Choose from either/or/neither: `"measurement,fit,fitA,noise"`.
-- **plotname:** additional string to be appended to saved files to distinguish different fits of the same input spectrum.
-- **corrbase:** request baseline correction with e.g. `"yes"`.
-- **tranlimit:** exclude points with a transmission below this value from the fit, e.g. due to saturation issues.
-- **skipplot:** skip all plots.
-- **method:** `old`and `default` consider dilution of individual components by air. `full` recalculates the broadening coefficients every fit step. `opt` first fits with air dilution, then continues with `full` with fit as starting point.
-- 
+The job file contains a list `fit_list`. Each entry describes one fit, and the entries are fitted one after the other. Numbers can be given as JSON numbers or as strings (`0.4` or `"0.4"`). List-type options are a single comma-separated string; spaces are ignored.
 
-The fit will give command-line output to inform the user of the timing and output of the fit. Additionally, a JSON output file is written for each fit, in the same folder as the input data. An overview CSV file is created with next to the input JSON file with a summary of all the performed fits.
-Note: not all combinations of inputs will make sense, e.g. varying the pathlength and pressure simultaneously, since they act mostly on the same property of the spectrum. 
+**How it works.** For every molecule, RADIS calculates one spectrum (HITRAN, all isotopes, air as diluent) at the given temperature, pressure and path length. During the fit, usually only three things change:
+- the mole fraction of each molecule (`c_<molecule>`), by rescaling its absorption coefficient;
+- the wavenumber axis, as w' = k0 + k1·w;
+- optionally, the coefficients `base_j` of a baseline.
+
+The model transmittance is T(w) = exp(−Σ c_m·τ_m(w)), with τ_m the optical depth of molecule m per unit mole fraction. It is convolved with a Gaussian slit (FWHM `slitsize`), interpolated onto the measured wavenumbers and multiplied by the baseline 10<sup>−b(w)</sup>.
+
+With method `old`, the slit width `slitsize` can be fitted as well; with method `fast` it is fixed. Because the spectra are not recalculated during the fit, temperature, pressure, path length, `calcres` and (for method `fast`) `slitsize` must be fixed with `fixpars`. If they aren't, the script stops with an error message. For the same reason, collisional broadening is not updated when a mole fraction changes. This is a limitation, but most intra-species broadening coefficients are missing in hitran, so it couldn't be taken into account correctly anyways. 
+
+## Required parameters
+
+- **filename:** path and name of the measured spectrum. Supported extensions:
+  - `.spa`: Thermo OMNIC; absorbance, read with `spectrochempy`.
+  - `.0`: Bruker OPUS, read with `brukeropusreader`.
+  - `.tsv`: two columns, wavenumber (cm<sup>-1</sup>) and absorbance, with one header line.
+- **pathlength:** optical path length of the gas cell, in cm.
+- **temperature:** gas temperature, in K.
+- **pressure:** gas pressure, in bar.
+- **k0:** start value of the wavenumber offset, in cm<sup>-1</sup>. It is fitted within −5 to +5 unless fixed.
+- **k1:** start value of the wavenumber stretch. It should be very close to 1.
+- **slitsize:** FWHM of the Gaussian instrument line shape, in cm<sup>-1</sup>. This is the instrument parameter with the largest effect on the result.
+  - With method `old`, `slitsize` can be a fit parameter: leave it out of `fixpars`, and the value given here is the start value.
+  - With method `fast`, `slitsize` cannot be fitted: it must be in `fixpars`, and the value given here is used as is.
+  - A common workflow is to determine `slitsize` once with an `old` fit, and then use that value, fixed, in `fast` fits.
+- **wmin, wmax:** lower and upper limits of the calculated and fitted range, in cm<sup>-1</sup>.
+- **molecules:** comma-separated list of HITRAN molecules, e.g. `"CH4,C2H2,HCN,C2H4,C2H6"`.
+  - Any molecule that RADIS can download from HITRAN can be used; for NO2 only the main isotope is used.
+  - Each molecule must have lines between `wmin` and `wmax`; otherwise RADIS stops with an error.
+  - Missing or incompatible line lists can be refreshed with `python GUI_Update_Molecule.py <molecule>`.
+- **molfinit:** initial mole fraction of each molecule, in the same order as `molecules`, e.g. `"0.1,0.01,0.003,0,0"`. A value of 0 is replaced by 10<sup>-9</sup>. During the fit, mole fractions are limited to the range 10<sup>-9</sup> to 2.
+- **fixpars:** comma-separated list of parameters to keep fixed. It is required in practice, because these must always be in it:
+  - `temperature`, `pressure` and `pathlength`;
+  - `calcres`, if `calcres` is given;
+  - `slitsize`, for method `fast` only. With method `old`, leave `slitsize` out of `fixpars` to fit it.
+  You can also fix `k0`, `k1`, any `c_<molecule>` (e.g. `c_C2H6`) and any `base_<j>` (e.g. `base_0`). A fixed parameter keeps its value from the job file; a fixed `base_j` stays at 0.
+
+## Optional parameters
+
+- **calcres:** wavenumber step of the calculated spectra, in cm<sup>-1</sup>, e.g. `"0.001"`.
+  - It applies to both methods. The `fast` model works on this grid: the optical depths, the exponential and the slit convolution are all computed at this step before interpolation onto the measurement.
+  - If it is left out, RADIS chooses the step automatically (`'auto'`). It does this per molecule, and the steps can differ between molecules. The script then uses the smallest automatic step for all molecules, recalculating the ones that got a larger step, because all spectra must share one grid.
+  - The step that was actually used is printed and saved as `calcres_used` in the output JSON and CSV.
+  - A step of about one fifth of the narrowest (Doppler) line half-width is accurate. For example, 0.001 cm<sup>-1</sup> works for CH4 at room temperature; the automatic step is usually 3–4 times coarser.
+  - A larger step makes each evaluation of the `fast` model proportionally faster, but undersamples narrow, strong lines.
+- **method:** how the model is evaluated. For a given `slitsize`, both methods give the same model.
+  - `old` (default): rescales RADIS `Spectrum` objects (`rescale_mole_fraction`, `MergeSlabs`, `apply_slit`, `resample`) at every step.
+    - The slit is applied again at every evaluation, so the slit width (`slitsize`) can be fitted together with the mole fractions, k0, k1 and the baseline.
+    - It is slow: about 0.5 s per evaluation.
+  - `fast`: the same model, with the slit convolution kernel precomputed once and evaluated with numpy.
+    - The slit width therefore cannot be fitted: `slitsize` must be fixed.
+    - About 30 ms per evaluation.
+- **objective:** what is minimised. Here r = log10(T<sub>meas</sub>) − log10(T<sub>model</sub>) is the absorbance residual.
+  - `r4` (default): Σr<sup>4</sup>. With this objective, the uncertainties that lmfit reports are not standard errors.
+  - `r2`: Σr<sup>2</sup>, ordinary least squares. This is the recommended choice.
+- **optimizer:** lmfit minimisation method; the default is `least_squares`. Any method that [lmfit `minimize`](https://lmfit.github.io/lmfit-py/fitting.html#choosing-different-fitting-methods) accepts can be given.
+- **max_nfev:** maximum number of function evaluations (integer), e.g. for quick test runs. The default is the optimizer's own limit.
+- **baseorder:** order n of a baseline that is fitted together with the spectrum.
+  - The baseline is in absorbance: b(w) = Σ<sub>j=0..n</sub> base_j·P<sub>j</sub>(u). Here P<sub>j</sub> are the Legendre polynomials and u = 2(w − wmin)/(wmax − wmin) − 1. Outside the fit range, b is held at its edge value.
+  - Possible values:
+    - `-1` (default): no baseline;
+    - `0`: constant offset;
+    - `1`: offset and slope;
+    - `2` or higher: curvature. Order 2–3 is usually enough.
+  - The coefficients `base_0` … `base_n` start at 0 and are written to the output.
+  - Use it with objective `r2`.
+  - The measurement itself is never changed; the baseline is part of the model.
+- **tranlimit:** points with a measured transmittance below this value are left out of the fit, e.g. `"0.05"` for saturated lines.
+- **plotpars:** comma-separated list of plots, chosen from:
+  - `fit`: transmittance with fit and residual, saved as `<filename>_Fit<_plotname>.png/.pdf`;
+  - `fitA`: absorbance with the single-molecule contributions, the fitted baseline and the residual, saved as `<filename>_FitA<_plotname>.png/.pdf`;
+  - `noise`: histogram of the residuals compared with a Gaussian; shown only, not saved.
+  The default is no plots.
+- **plotname:** text appended to all output file names (as `_<plotname>`), to tell different fits of the same spectrum apart.
+- **skipplot:** whether plots are shown on screen.
+  - `no`, `false` or `0` (default): show the plots. The script waits until each window is closed.
+  - Any other value, e.g. `yes`: don't show the plots. The `fit` and `fitA` figures are still saved.
+- **reuse:** `yes`, `true` or `1` loads an existing `<filename>_Fit<_plotname>.json` into the summary CSV instead of fitting again. If that file is missing, the spectrum is fitted. The default is `no`.
+Any other keys (e.g. notes) are copied unchanged into the output JSON.
+
+## Output
+- **On the command line:** the timing of the spectrum calculation and of the fit, and the lmfit fit report (values, uncertainties, correlations).
+- **`<filename>_Fit<_plotname>.json`:** saved next to the measured spectrum. It contains:
+  - all input keys, with the fitted parameters replaced by their results;
+  - the lmfit statistics: `chisqr`, `redchi`, `aic`, `bic`, `nfev`, `success`, `message`, `covar`, `var_names` and the full `params`.
+- **`<jobfile>.csv`:** saved next to the job file. It summarises all fits, with one row per fit and one column per input key, `c_<molecule>` and `base_<j>`.
+
+## Design choices
+
+**Fast implementation (`method: "fast"`).** In RADIS, changing a mole fraction only rescales the absorption coefficient linearly, and merging gases adds the absorption coefficients. For a fixed temperature, pressure, path length and slit, the model is therefore exp(−Σ c_m·τ_m) followed by a fixed convolution.
+- `fast` calculates the optical depths τ_m and the Fourier transform of the RADIS Gaussian slit kernel only once. Each evaluation is then a weighted sum, an exponential, one FFT convolution and one interpolation.
+- It reproduces `old` to ~10<sup>-11</sup> in transmittance and is more than ten times faster.
+- The price is that the slit width can't be fitted with `fast`, since the precomputed convolution kernel would change. `old` is kept for this: it applies the slit at every evaluation, so `slitsize` can be a free parameter.
+
+**Fitted baseline.** The earlier baseline pre-correction fitted a straight line to selected "flat" points of the measurement and subtracted it before the fit. It had three drawbacks:
+- the selection of points depended on thresholds;
+- the baseline was not optimised together with the concentrations;
+- subtraction is the wrong operation for a transmittance baseline.
+
+The baseline is now part of the model, as a Legendre polynomial in absorbance. This is a multiplicative factor 10<sup>−b</sup> on the transmittance.
+- **Multiplicative:** changes in source intensity, detector response and window transmission between the background and sample scans scale the spectrum, so a multiplicative baseline is the physically appropriate one. Switching from subtraction to division alone gave a noticeably better fit and lowered the fitted CH4 by a few percent.
+- **Legendre polynomials:** on [−1, 1] they are nearly uncorrelated, so a higher order doesn't destabilise the lower coefficients.
+- **Fitted together with the concentrations:** their correlation shows up in the uncertainties, and the measurement itself is never modified.
+In the tests, the mole fractions were stable within ~2% for orders 0–8, so a low order is enough.
+
+**Σr² instead of Σr⁴ (`objective`).** lmfit minimises the sum of squares of the residual array it receives, so returning r² minimises Σr⁴. Σr⁴ was originally chosen to give strong lines more weight. In the tests, however, Σr² was better on every standard measure (RMS, maximum residual, R², AIC/BIC, Durbin–Watson).
+- Σr² reproduced the integrated absorbance of the strong lines more accurately.
+- When the instrument line width is slightly off, Σr⁴ lowers the line centres by changing the concentration, which biases the mole fractions. The two objectives can then differ by up to ~10%.
+- Combined with a fitted baseline, Σr⁴ fails: the baseline follows the few largest residuals, and the overall fit gets much worse.
+- Only Σr² gives meaningful lmfit uncertainties.
+
+`r4` remains the default for backward compatibility, but `r2` is recommended, especially with `baseorder`.
+
+**Optimizer (`least_squares`).** The default is SciPy's trust-region reflective `least_squares`, which respects the parameter bounds and uses the Jacobian.
+- It reached the lowest objective in the tests.
+- Levenberg–Marquardt (`leastsq`) got stuck in a local minimum of the wavenumber offset k0.
+- Gradient-free methods such as Nelder–Mead are several times slower and don't give uncertainties.
 
 # Licence
 
