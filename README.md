@@ -20,7 +20,8 @@ Step 3: create python virtual environment
 - Go to the local folder where you placed the files in step 2 by running: `cd [path_to_folder]`
 - Create the virtual environment by running: `python3.11 -m venv .venv`
 - Activate the virtual environment by running: `.venv\Scripts\activate`
-- Install required packages: `pip install -r minreq.txt`
+- Install required packages: `uv pip install -r minreq.txt`
+- Using `uv` is optional but on the UM laptops the `pip install` might result in an `access denied`.
 
 Step 4: activate the environment and start the GUI
 - Open a Command Prompt by typing `cmd` in start
