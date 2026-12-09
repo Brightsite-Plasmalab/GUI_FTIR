@@ -84,7 +84,13 @@ def read_FTIR_measurement(fnam):
     elif fext == "spa":
         frea = spectrochempy.read_spa(fnam)
         fdat = np.dstack((frea.coordset.x.data, frea.data[0]))[0]
-        fdat[:,1] = np.power(10.0, -fdat[:,1])
+
+        if frea.units == spectrochempy.ur.percent:
+            fdat[:,1] *= 0.01            
+        else:    
+            fdat[:,1] = np.power(10.0, -fdat[:,1])
+        
+        # fdat[:,1] = np.power(10.0, -fdat[:,1])
     else:
         print("File extension " + fext + " not implemented, exiting")
         sys.exit()
@@ -158,6 +164,7 @@ def spectra_molecules_old(pars: Parameters, w_meas, t_meas, specdict, test=False
     :param objective: 'r4' or 'r2', see residuals()
     :param baseline: None or (wmin, wmax, order), see baseline_absorbance()
     """
+    # pprint(pars)
     tic()
     spectra = []
     for mol in specdict.keys():
@@ -391,7 +398,7 @@ def main():
         fpar = Parameters()
         fpar.add('k0', value=float(meta["k0"]), min=-5, max=5, vary=not "k0" in fixp)
         fpar.add('k1', value=float(meta["k1"]), vary=not "k1"in fixp)
-        fpar.add('slitsize', value=float(meta["slitsize"]), vary=not "slitsize"in fixp)
+        fpar.add('slitsize', value=float(meta["slitsize"]), vary=not "slitsize"in fixp, min=1.0E-2)
         fpar.add('temperature', value=float(meta["temperature"]), vary=not "temperature"in fixp)
         fpar.add('pressure', value=float(meta["pressure"]), vary=not "pressure"in fixp)
         fpar.add('pathlength', value=float(meta["pathlength"]), vary=not "pathlength" in fixp)
